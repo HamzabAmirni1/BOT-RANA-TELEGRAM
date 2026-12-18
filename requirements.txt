@@ -1,0 +1,5 @@
+aiogram==3.17.0
+pydantic==2.10.6
+aiohttp>=3.10.0,<3.12.0
+aiosqlite>=0.20.0
+python-dotenv>=1.0.1
