@@ -128,6 +128,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 
   <div class="container">
+    <div id="bot-maint-banner" class="card hidden" style="border-color: var(--warning); background: rgba(245,158,11,.14); display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
+      <span>🛠️ <strong>تنبيه:</strong> البوت حالياً في <b>وضع الصيانة</b> ولن يرد على المستخدمين (باستثناء الإدمن).</span>
+      <button class="btn sm ok" onclick="toggleMaintenance()">▶️ تشغيل البوت للعموم الآن</button>
+    </div>
     <div id="bot-error-banner" class="card hidden" style="border-color: var(--danger); background: rgba(239,68,68,.12);">
       <strong>⚠️ تنبيه البوت:</strong> <span id="bot-error-text"></span>
     </div>
@@ -426,7 +430,14 @@ async function loadAll() {
     document.getElementById('bot-username').textContent = ov.bot_username ? '@' + ov.bot_username : '';
 
     const maintBtn = document.getElementById('toggle-maint-btn');
-    maintBtn.textContent = ov.bot_enabled ? '🛠️ تفعيل الصيانة' : '✅ إلغاء الصيانة';
+    maintBtn.textContent = ov.bot_enabled ? '⏸️ وضع الصيانة (إيقاف للعموم)' : '▶️ تشغيل البوت للعموم';
+    maintBtn.className = ov.bot_enabled ? 'btn sm sec' : 'btn sm ok';
+    const maintBanner = document.getElementById('bot-maint-banner');
+    if (ov.bot_enabled) {
+      maintBanner.classList.add('hidden');
+    } else {
+      maintBanner.classList.remove('hidden');
+    }
 
     const errBanner = document.getElementById('bot-error-banner');
     if (ov.bot_error) {
