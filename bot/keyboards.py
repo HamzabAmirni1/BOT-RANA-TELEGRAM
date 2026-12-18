@@ -5,10 +5,10 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from .config import Config
 from .database import DepositRecord, OrderRecord
 from .locales import t
-from .providers import POPULAR_SERVICES, CountryOffer
+from .providers import CountryOffer, ServiceInfo
+from .settings_service import LiveSettings, RuntimeSettingsService
 
 SERVICES_PER_PAGE = 8
 COUNTRIES_PER_PAGE = 8
@@ -42,11 +42,13 @@ def back_home_kb(lang: str) -> InlineKeyboardMarkup:
     )
 
 
-def services_kb(lang: str, page: int = 0) -> InlineKeyboardMarkup:
+def services_kb(
+    lang: str, services: list[ServiceInfo], page: int = 0
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    total = len(POPULAR_SERVICES)
+    total = len(services)
     start = page * SERVICES_PER_PAGE
-    chunk = POPULAR_SERVICES[start : start + SERVICES_PER_PAGE]
+    chunk = services[start : start + SERVICES_PER_PAGE]
 
     buttons = [
         InlineKeyboardButton(
@@ -84,7 +86,8 @@ def countries_kb(
     lang: str,
     service_code: str,
     offers: list[CountryOffer],
-    config: Config,
+    live: LiveSettings,
+    settings_svc: RuntimeSettingsService,
     page: int = 0,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
@@ -93,11 +96,11 @@ def countries_kb(
 
     for idx_offset, offer in enumerate(chunk):
         global_idx = start + idx_offset
-        sell_price = config.apply_markup(offer.cost)
+        sell_price = settings_svc.compute_price(live, offer.cost, service_code)
         builder.row(
             InlineKeyboardButton(
                 text=(
-                    f"{offer.country_name} — {sell_price:.2f} {config.currency_symbol} "
+                    f"{offer.country_name} — {sell_price:.3f}{live.currency_symbol} "
                     f"({offer.count})"
                 ),
                 callback_data=f"buy:cnf:{service_code}:{global_idx}",

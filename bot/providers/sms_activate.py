@@ -44,8 +44,9 @@ SMS_ACTIVATE_COUNTRIES: dict[str, str] = {
     "73": "🇧🇷 Brazil",
     "78": "🇫🇷 France",
     "86": "🇮🇹 Italy",
-    "117": "🇵🇹 Portugal",
-    "187": "🇺🇸 USA (Real)",
+    "117": "🇵🇹 البرتغال",
+    "151": "🇾🇪 اليمن",
+    "187": "🇺🇸 أمريكا (Real)",
 }
 
 

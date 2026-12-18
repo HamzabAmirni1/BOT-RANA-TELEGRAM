@@ -1,28 +1,17 @@
-"""Main entry point for the Virtual Numbers Telegram Bot."""
+"""Main entry point for the RANA Virtual Numbers Telegram Bot + Web Control Panel."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 import sys
-
-from aiogram import Bot, Dispatcher
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.filters import Command
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message
 
 from bot.config import Config
 from bot.database import Database
-from bot.handlers.admin import build_admin_router
-from bot.handlers.user import build_user_router
-from bot.keyboards import main_menu_kb
-from bot.locales import t
-from bot.providers import create_provider
-from bot.services.poller import OTPPoller, OfferCache
-from bot.web import start_health_server
+from bot.manager import BotManager
+from bot.settings_service import RuntimeSettingsService
+from bot.web import start_web_server
 
 
 def setup_logging() -> None:
@@ -33,7 +22,7 @@ def setup_logging() -> None:
     )
 
 
-async def run_bot() -> None:
+async def run_app() -> None:
     setup_logging()
     logger = logging.getLogger("main")
 
@@ -41,66 +30,35 @@ async def run_bot() -> None:
     db = Database(config.database_path)
     await db.connect()
 
-    provider = create_provider(config)
-    offer_cache = OfferCache(ttl_sec=60.0)
-    poller = OTPPoller(db=db, provider=provider, config=config)
+    settings_svc = RuntimeSettingsService(db=db, base_config=config)
+    manager = BotManager(config=config, db=db, settings_svc=settings_svc)
 
-    bot = Bot(
-        token=config.bot_token,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-    )
-    dp = Dispatcher(storage=MemoryStorage())
+    web_runner = await start_web_server(manager=manager, port=config.port)
+    await manager.start()
 
-    @dp.message(Command("cancel"))
-    async def global_cancel(message: Message, state: FSMContext) -> None:
-        await state.clear()
-        if not message.from_user:
-            return
-        user = await db.upsert_user(
-            user_id=message.from_user.id,
-            username=message.from_user.username or "",
-            full_name=message.from_user.full_name or str(message.from_user.id),
-            default_lang=config.default_lang,
-        )
-        await message.answer(
-            t(user.lang, "cancelled_action"),
-            reply_markup=main_menu_kb(
-                user.lang, is_admin=user.user_id in config.admin_ids
-            ),
-        )
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            # Windows event loops do not implement add_signal_handler
+            pass
 
-    dp.include_router(build_admin_router(db=db, provider=provider, config=config))
-    dp.include_router(
-        build_user_router(
-            db=db,
-            provider=provider,
-            config=config,
-            offer_cache=offer_cache,
-            poller=poller,
-        )
-    )
-
-    health_runner = await start_health_server(config.port)
-    logger.info(
-        "Starting bot with provider=%s, admins=%s",
-        provider.name,
-        config.admin_ids,
-    )
-
+    logger.info("RANA Bot & Web Control Panel ready on port %s", config.port)
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
-        await dp.start_polling(bot)
+        await stop_event.wait()
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass
     finally:
-        logger.info("Shutting down bot...")
-        await poller.stop_all()
-        await health_runner.cleanup()
-        await provider.close()
+        logger.info("Shutting down...")
+        await manager.stop()
+        await web_runner.cleanup()
         await db.close()
-        await bot.session.close()
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(run_bot())
+        asyncio.run(run_app())
     except (KeyboardInterrupt, SystemExit):
         pass

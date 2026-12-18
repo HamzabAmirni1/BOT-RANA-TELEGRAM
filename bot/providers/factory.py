@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from ..config import Config
+from typing import Protocol
+
 from .base import SMSProvider
 from .demo import DemoProvider
 from .fivesim import FiveSimProvider
 from .sms_activate import SMSActivateProvider
 
 
-def create_provider(config: Config) -> SMSProvider:
+class ProviderConfig(Protocol):
+    sms_provider: str
+    sms_api_key: str
+    sms_api_base_url: str
+
+
+def create_provider(config: ProviderConfig) -> SMSProvider:
     provider_name = config.sms_provider.lower()
     if provider_name == "demo":
         return DemoProvider()

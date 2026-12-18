@@ -1,4 +1,4 @@
-"""Async SQLite database layer for users, orders, and deposits."""
+"""Async SQLite database layer for users, orders, deposits, and live settings."""
 
 from __future__ import annotations
 
@@ -113,6 +113,11 @@ class Database:
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 FOREIGN KEY (user_id) REFERENCES users(user_id)
             );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         await self.conn.commit()
@@ -158,6 +163,42 @@ class Database:
             created_at=row["created_at"],
         )
 
+    # ---------- Settings ----------
+
+    async def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        async with self.conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (key,)
+        ) as cur:
+            row = await cur.fetchone()
+            return str(row["value"]) if row else default
+
+    async def set_setting(self, key: str, value: str) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
+        await self.conn.commit()
+
+    async def set_many_settings(self, values: dict[str, str]) -> None:
+        await self.conn.executemany(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            list(values.items()),
+        )
+        await self.conn.commit()
+
+    async def get_all_settings(self) -> dict[str, str]:
+        async with self.conn.execute("SELECT key, value FROM settings") as cur:
+            rows = await cur.fetchall()
+            return {str(r["key"]): str(r["value"]) for r in rows}
+
+    # ---------- Users ----------
+
     async def upsert_user(
         self,
         user_id: int,
@@ -195,6 +236,37 @@ class Database:
             row = await cur.fetchone()
             return self._row_to_user(row) if row else None
 
+    async def list_users(
+        self, limit: int = 100, query: str = ""
+    ) -> list[UserRecord]:
+        q = query.strip().lstrip("@").lower()
+        if q:
+            like = f"%{q}%"
+            async with self.conn.execute(
+                """
+                SELECT * FROM users
+                WHERE CAST(user_id AS TEXT) LIKE ?
+                   OR LOWER(username) LIKE ?
+                   OR LOWER(full_name) LIKE ?
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (like, like, like, limit),
+            ) as cur:
+                rows = await cur.fetchall()
+        else:
+            async with self.conn.execute(
+                "SELECT * FROM users ORDER BY created_at DESC LIMIT ?", (limit,)
+            ) as cur:
+                rows = await cur.fetchall()
+        return [self._row_to_user(r) for r in rows]
+
+    async def set_user_banned(self, user_id: int, banned: bool) -> None:
+        await self.conn.execute(
+            "UPDATE users SET is_banned = ? WHERE user_id = ?",
+            (1 if banned else 0, user_id),
+        )
+        await self.conn.commit()
+
     async def set_user_lang(self, user_id: int, lang: str) -> None:
         await self.conn.execute(
             "UPDATE users SET lang = ? WHERE user_id = ?", (lang, user_id)
@@ -202,7 +274,9 @@ class Database:
         await self.conn.commit()
 
     async def get_all_user_ids(self) -> list[int]:
-        async with self.conn.execute("SELECT user_id FROM users") as cur:
+        async with self.conn.execute(
+            "SELECT user_id FROM users WHERE is_banned = 0"
+        ) as cur:
             rows = await cur.fetchall()
             return [int(r["user_id"]) for r in rows]
 
@@ -213,7 +287,7 @@ class Database:
             UPDATE users
             SET balance = ROUND(balance - ?, 4),
                 total_spent = ROUND(total_spent + ?, 4)
-            WHERE user_id = ? AND balance >= ?
+            WHERE user_id = ? AND balance >= ? AND is_banned = 0
             """,
             (amount, amount, user_id, amount),
         )
@@ -260,6 +334,8 @@ class Database:
         await self.conn.commit()
         user = await self.get_user(user_id)
         return user.balance if user else None
+
+    # ---------- Orders ----------
 
     async def create_order(
         self,
@@ -316,6 +392,13 @@ class Database:
             rows = await cur.fetchall()
             return [self._row_to_order(r) for r in rows]
 
+    async def list_orders(self, limit: int = 100) -> list[OrderRecord]:
+        async with self.conn.execute(
+            "SELECT * FROM orders ORDER BY id DESC LIMIT ?", (limit,)
+        ) as cur:
+            rows = await cur.fetchall()
+            return [self._row_to_order(r) for r in rows]
+
     async def count_user_orders(self, user_id: int) -> int:
         async with self.conn.execute(
             "SELECT COUNT(*) AS cnt FROM orders WHERE user_id = ?", (user_id,)
@@ -350,6 +433,8 @@ class Database:
         await self.conn.commit()
         return cur.rowcount > 0
 
+    # ---------- Deposits ----------
+
     async def create_deposit(
         self, user_id: int, amount: float, proof_text: str, proof_file_id: Optional[str]
     ) -> DepositRecord:
@@ -380,6 +465,13 @@ class Database:
             rows = await cur.fetchall()
             return [self._row_to_deposit(r) for r in rows]
 
+    async def list_deposits(self, limit: int = 100) -> list[DepositRecord]:
+        async with self.conn.execute(
+            "SELECT * FROM deposits ORDER BY id DESC LIMIT ?", (limit,)
+        ) as cur:
+            rows = await cur.fetchall()
+            return [self._row_to_deposit(r) for r in rows]
+
     async def resolve_deposit(self, deposit_id: int, approve: bool) -> Optional[DepositRecord]:
         """Atomically approve or reject a pending deposit."""
         new_status = "approved" if approve else "rejected"
@@ -396,7 +488,9 @@ class Database:
         return dep
 
     async def get_stats(self) -> dict[str, float | int]:
-        async with self.conn.execute("SELECT COUNT(*) AS c, COALESCE(SUM(balance),0) AS b FROM users") as cur:
+        async with self.conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(balance),0) AS b FROM users"
+        ) as cur:
             u = await cur.fetchone()
         async with self.conn.execute(
             """

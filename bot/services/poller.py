@@ -14,6 +14,7 @@ from ..database import Database
 from ..keyboards import active_order_kb
 from ..locales import t
 from ..providers import CountryOffer, ProviderError, SMSProvider, ServiceInfo
+from ..settings_service import RuntimeSettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,9 @@ class OfferCache:
     def __init__(self, ttl_sec: float = 60.0) -> None:
         self.ttl_sec = ttl_sec
         self._store: dict[str, tuple[float, list[CountryOffer]]] = {}
+
+    def clear(self) -> None:
+        self._store.clear()
 
     async def get_offers(
         self, provider: SMSProvider, service: ServiceInfo, force: bool = False
@@ -51,10 +55,17 @@ class OfferCache:
 class OTPPoller:
     """Manages background asyncio tasks that watch active orders for incoming SMS."""
 
-    def __init__(self, db: Database, provider: SMSProvider, config: Config) -> None:
+    def __init__(
+        self,
+        db: Database,
+        provider: SMSProvider,
+        config: Config,
+        settings_svc: RuntimeSettingsService,
+    ) -> None:
         self.db = db
         self.provider = provider
         self.config = config
+        self.settings_svc = settings_svc
         self._tasks: dict[int, asyncio.Task[None]] = {}
 
     def start_polling(self, bot: Bot, order_id: int) -> None:
@@ -89,8 +100,9 @@ class OTPPoller:
                 if not order or order.status != "pending":
                     return
 
+                live = await self.settings_svc.get_live()
                 user = await self.db.get_user(order.user_id)
-                lang = user.lang if user else self.config.default_lang
+                lang = user.lang if user else live.default_lang
 
                 try:
                     result = await self.provider.check_sms(order.provider_order_id)
@@ -133,7 +145,7 @@ class OTPPoller:
                                 order_id=order.id,
                                 phone=order.phone_number,
                                 price=order.price,
-                                currency=self.config.currency_symbol,
+                                currency=live.currency_symbol,
                             ),
                         )
                     return
@@ -141,13 +153,14 @@ class OTPPoller:
             # Timed out without SMS: auto-cancel and refund
             order = await self.db.get_order(order_id)
             if order and order.status == "pending":
+                live = await self.settings_svc.get_live()
                 await self.provider.cancel_number(order.provider_order_id)
                 if await self.db.mark_order_cancelled(order_id, status="expired"):
                     await self.db.credit_balance(
                         order.user_id, order.price, is_refund=True
                     )
                     user = await self.db.get_user(order.user_id)
-                    lang = user.lang if user else self.config.default_lang
+                    lang = user.lang if user else live.default_lang
                     await bot.send_message(
                         chat_id=order.user_id,
                         text=t(
@@ -156,7 +169,7 @@ class OTPPoller:
                             order_id=order.id,
                             phone=order.phone_number,
                             price=order.price,
-                            currency=self.config.currency_symbol,
+                            currency=live.currency_symbol,
                         ),
                     )
         except asyncio.CancelledError:
