@@ -1,23 +1,27 @@
 services:
   - type: web
-    name: virtual-numbers-telegram-bot
+    name: rana-telegram-bot
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python main.py
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.2"
+      - key: STORE_NAME
+        value: RANA
       - key: BOT_TOKEN
-        sync: false
+        value: ""
       - key: ADMIN_IDS
-        sync: false
+        value: ""
       - key: SMS_PROVIDER
         value: demo
       - key: SMS_API_KEY
-        sync: false
+        value: ""
       - key: PRICE_MARKUP_PERCENT
         value: "25"
       - key: CURRENCY_SYMBOL
         value: "$"
       - key: SUPPORT_USERNAME
-        value: HamzabAmirni1
+        value: RANA
